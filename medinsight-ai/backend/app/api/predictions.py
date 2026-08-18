@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List, Optional, Dict, Any
 import datetime
+import logging
 from app.database.mongodb import get_mongodb
 from app.schemas.schemas import (
     ApiResponse, PredictionInput, PredictionResult,
@@ -11,6 +12,7 @@ from app.services.explainability_service import explainability_service
 from app.security.dependencies import get_current_user, log_audit_event, CurrentUser
 
 router = APIRouter(tags=["ML Predictions & Explainability"])
+logger = logging.getLogger("medinsight.predictions")
 
 
 @router.post("/predict/readmission/{encounter_id}", response_model=ApiResponse[Dict[str, Any]])

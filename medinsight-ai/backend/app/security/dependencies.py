@@ -1,6 +1,6 @@
 from fastapi import Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordBearer
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Union
 import datetime
 from app.database.mongodb import get_mongodb
 from app.security.jwt import decode_access_token
@@ -24,10 +24,6 @@ def get_current_user(
     db=Depends(get_mongodb)
 ) -> CurrentUser:
     if not token:
-        # Development fallback demo user
-        user_doc = db["users"].find_one({"username": "dr.sarah"})
-        if user_doc:
-            return CurrentUser(user_doc)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication credentials were not provided",
@@ -69,6 +65,7 @@ def get_current_user(
 
 def require_roles(allowed_roles: List[str]):
     def role_checker(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+        # Note: 'administrator' acts as an intentional system-wide superuser and bypasses per-route role checks.
         if current_user.role not in allowed_roles and current_user.role != "administrator":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -83,9 +80,11 @@ def log_audit_event(
     user: Optional[CurrentUser],
     action: str,
     resource: str,
-    patient_id: Optional[int] = None,
+    patient_id: Optional[Union[int, str]] = None,
+    encounter_id: Optional[Union[int, str]] = None,
     details: Optional[dict] = None,
-    ip_address: str = "127.0.0.1"
+    ip_address: str = "127.0.0.1",
+    **kwargs: Any
 ):
     try:
         audit_entry = {
@@ -94,10 +93,15 @@ def log_audit_event(
             "action": action,
             "resource": resource,
             "patient_id": patient_id,
+            "encounter_id": encounter_id,
             "details": details or {},
             "ip_address": ip_address,
             "timestamp": datetime.datetime.utcnow().isoformat()
         }
-        db["audit_logs"].insert_one(audit_entry)
+        if kwargs:
+            audit_entry["details"].update(kwargs)
+        if db is not None:
+            db["audit_logs"].insert_one(audit_entry)
     except Exception:
         pass
+

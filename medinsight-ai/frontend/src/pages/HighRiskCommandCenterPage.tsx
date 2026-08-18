@@ -16,10 +16,15 @@ import {
 } from 'lucide-react';
 import { patientService } from '../services/patientService';
 import { Patient } from '../types/clinical';
+import { useAuth } from '../contexts/AuthContext';
 
 export const HighRiskCommandCenterPage: React.FC = () => {
+  const { user } = useAuth();
   const [patients, setPatients] = useState<Patient[]>([]);
-  const [filterType, setFilterType] = useState<string>('all');
+  // Default to med_rec_pending for care coordinators to emphasize immediate intervention needs
+  const [filterType, setFilterType] = useState<string>(
+    user?.role === 'care_coordinator' ? 'med_rec_pending' : 'all'
+  );
   const [search, setSearch] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const navigate = useNavigate();
@@ -59,12 +64,23 @@ export const HighRiskCommandCenterPage: React.FC = () => {
       {/* Header & Command Center Stats */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-black tracking-tight text-slate-900 flex items-center gap-2">
-            <ShieldAlert className="w-5 h-5 text-rose-600" />
-            High-Risk Patient Command Center
-          </h1>
-          <p className="text-xs text-slate-500">
-            Dedicated multidisciplinary coordination triage for patients at acute risk of 30-day readmission.
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-black tracking-tight text-slate-900 flex items-center gap-2">
+              <ShieldAlert className="w-5 h-5 text-rose-600" />
+              {user?.role === 'care_coordinator'
+                ? 'Care Coordinator Triage & Transition Center'
+                : 'High-Risk Patient Command Center'}
+            </h1>
+            {user?.role === 'care_coordinator' && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 uppercase tracking-wider">
+                Active Coordination Queue
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            {user?.role === 'care_coordinator'
+              ? 'Active multidisciplinary caseload focusing on medication reconciliations, discharge barrier clearance, and high-risk 30-day transitions.'
+              : 'Dedicated multidisciplinary coordination triage for patients at acute risk of 30-day readmission.'}
           </p>
         </div>
 

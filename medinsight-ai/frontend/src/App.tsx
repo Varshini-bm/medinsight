@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { CopilotProvider } from './contexts/CopilotContext';
@@ -11,12 +11,15 @@ import { HighRiskCommandCenterPage } from './pages/HighRiskCommandCenterPage';
 import { PatientEhrPage } from './pages/PatientEhrPage';
 import { RiskAssessmentPage } from './pages/RiskAssessmentPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { MonthlyRiskReportPage } from './pages/MonthlyRiskReportPage';
 import { AiChatPage } from './pages/AiChatPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { ApiDataSourcesPage } from './pages/ApiDataSourcesPage';
 import { SystemHealthPage } from './pages/SystemHealthPage';
 import { PostDischargePage } from './pages/PostDischargePage';
 import { LoginPage } from './pages/LoginPage';
+import { isRouteAllowedForRole, getDefaultRouteForRole } from './config/roleAccess';
+import { UserRole } from './types/clinical';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -27,8 +30,9 @@ const queryClient = new QueryClient({
   },
 });
 
-const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isAuthenticated, isLoading } = useAuth();
+const RoleRouteGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, isAuthenticated, isLoading } = useAuth();
+  const location = useLocation();
 
   if (isLoading) {
     return (
@@ -42,10 +46,31 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  const role = user?.role as UserRole | undefined;
+
+  // Strict route permission check
+  if (!isRouteAllowedForRole(location.pathname, role)) {
+    const defaultRoute = getDefaultRouteForRole(role);
+    return <Navigate to={defaultRoute} replace />;
   }
 
   return <>{children}</>;
+};
+
+// Role-specific landing component for root '/'
+const RoleIndexLanding: React.FC = () => {
+  const { user } = useAuth();
+  const role = user?.role;
+
+  if (!isRouteAllowedForRole('/', role)) {
+    const defaultRoute = getDefaultRouteForRole(role);
+    return <Navigate to={defaultRoute} replace />;
+  }
+
+  return <ClinicalOverviewPage />;
 };
 
 export function App() {
@@ -60,12 +85,12 @@ export function App() {
               <Route
                 path="/"
                 element={
-                  <ProtectedRoute>
+                  <RoleRouteGuard>
                     <AppLayout />
-                  </ProtectedRoute>
+                  </RoleRouteGuard>
                 }
               >
-                <Route index element={<ClinicalOverviewPage />} />
+                <Route index element={<RoleIndexLanding />} />
                 <Route path="patients" element={<PatientsPage />} />
                 <Route path="patients/new" element={<AddPatientPage />} />
                 <Route path="add-patient" element={<AddPatientPage />} />
@@ -76,6 +101,7 @@ export function App() {
                 <Route path="high-risk" element={<HighRiskCommandCenterPage />} />
                 <Route path="ehr/:id" element={<PatientEhrPage />} />
                 <Route path="reports" element={<ReportsPage />} />
+                <Route path="risk-reports" element={<MonthlyRiskReportPage />} />
                 <Route path="chat" element={<AiChatPage />} />
                 <Route path="analytics" element={<AnalyticsPage />} />
                 <Route path="integrations" element={<ApiDataSourcesPage />} />
@@ -90,6 +116,5 @@ export function App() {
     </QueryClientProvider>
   );
 }
-
 
 export default App;

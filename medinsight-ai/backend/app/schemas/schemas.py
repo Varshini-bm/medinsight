@@ -753,3 +753,47 @@ class PostDischargePatientSummary(BaseModel):
         extra = "allow"
         from_attributes = True
 
+
+# --- Monthly Risk Report Schemas ---
+class MonthlyTrendItem(BaseModel):
+    month: str
+    total_scored: int
+    high_critical_count: int
+    completed_interventions: int
+    intervention_rate: float
+    readmission_rate_30d: float
+
+
+class PatientRiskInterventionItem(BaseModel):
+    patient_id: int
+    mrn: str
+    patient_name: str
+    age: int
+    risk_level: str
+    risk_probability: float
+    primary_diagnosis: str
+    admission_status: str
+    care_coordinator: str
+    intervention_status: str
+    completed_interventions: List[str]
+    pending_interventions: List[str]
+
+
+class MonthlyRiskReportResponse(BaseModel):
+    report_month: str
+    generated_at: str
+    total_patients_scored: int
+    risk_distribution: Dict[str, int]
+    avg_risk_probability: float
+    high_critical_count: int
+    completed_interventions_count: int
+    pending_interventions_count: int
+    intervention_completion_rate: float
+    monthly_trends: List[MonthlyTrendItem]
+    actionable_patients: List[PatientRiskInterventionItem]
+    model_version: str
+
+    class Config:
+        extra = "allow"
+        from_attributes = True
+

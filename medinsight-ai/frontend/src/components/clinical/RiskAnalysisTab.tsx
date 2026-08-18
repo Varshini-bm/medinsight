@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   BrainCircuit,
   ShieldAlert,
@@ -6,6 +6,10 @@ import {
   CheckCircle2,
   AlertCircle,
   TrendingDown,
+  TrendingUp,
+  Minus,
+  Radio,
+  Activity,
   Info,
   Sparkles,
   ArrowRight,
@@ -38,10 +42,19 @@ interface RiskAnalysisTabProps {
 export const RiskAnalysisTab: React.FC<RiskAnalysisTabProps> = ({ patient }) => {
   const { openCopilot } = useCopilot();
   const [explanation, setExplanation] = useState<ExplanationResult | null>(null);
-
   const [predictionData, setPredictionData] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isScoring, setIsScoring] = useState(false);
+
+  // Real-Time Live WebSocket & Trend Direction State
+  const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [riskTrend, setRiskTrend] = useState<'up' | 'down' | 'flat' | null>(null);
+  const [trendDelta, setTrendDelta] = useState<number>(0);
+  const [isLivePulsing, setIsLivePulsing] = useState<boolean>(false);
+  const [lastLiveTimestamp, setLastLiveTimestamp] = useState<string | null>(null);
+  const previousProbRef = useRef<number | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+
   const [simulation, setSimulation] = useState<SimulationInput>({
     follow_up_scheduled: true,
     medication_reconciliation: true,
@@ -76,6 +89,101 @@ export const RiskAnalysisTab: React.FC<RiskAnalysisTabProps> = ({ patient }) => 
     fetchPredictionAndExplanation();
   }, [patient.id]);
 
+  // Establish Live WebSocket for Real-Time Risk Updates
+  useEffect(() => {
+    const encId = patient.current_encounter_id || 1;
+    setWsConnected(false);
+
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+
+    try {
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsHost = window.location.hostname || 'localhost';
+      const wsUrl = `${wsProtocol}//${wsHost}:8000/ws/patients/${patient.id}/encounters/${encId}/vitals`;
+      const ws = new WebSocket(wsUrl);
+
+      ws.onopen = () => {
+        setWsConnected(true);
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data);
+          if (message.type === 'RISK_SCORE_UPDATED' && message.data) {
+            const newProb = Number(message.data.probability);
+            const prevProb = previousProbRef.current !== null ? previousProbRef.current : (rawProbability || 0.68);
+            const diff = newProb - prevProb;
+
+            if (Math.abs(diff) >= 0.005) {
+              setRiskTrend(diff > 0 ? 'up' : 'down');
+              setTrendDelta(Math.round(Math.abs(diff) * 100));
+            } else {
+              setRiskTrend('flat');
+              setTrendDelta(0);
+            }
+
+            previousProbRef.current = newProb;
+            setLastLiveTimestamp(new Date().toLocaleTimeString());
+
+            // Update prediction data state
+            setPredictionData((prev: any) => ({
+              ...(prev || {}),
+              probability: newProb,
+              risk_level: message.data.risk_level,
+              predicted_class: message.data.predicted_class,
+              decision_threshold: message.data.decision_threshold
+            }));
+
+            // Update SHAP explanation state if factors provided
+            if (message.data.top_factors && Array.isArray(message.data.top_factors)) {
+              setExplanation((prev: any) => ({
+                ...(prev || {}),
+                prediction: newProb,
+                risk_level: message.data.risk_level,
+                features: message.data.top_factors.map((f: any) => ({
+                  feature: f.feature,
+                  value: `${f.importance_pct || 10.0}%`,
+                  contribution: f.contribution,
+                  direction: f.direction
+                }))
+              }));
+            }
+
+            // Trigger visual pulse animation
+            setIsLivePulsing(true);
+            setTimeout(() => {
+              setIsLivePulsing(false);
+            }, 3000);
+          }
+        } catch (e) {
+          console.warn('WS risk message parse error:', e);
+        }
+      };
+
+      ws.onclose = () => {
+        setWsConnected(false);
+      };
+
+      ws.onerror = () => {
+        setWsConnected(false);
+      };
+
+      wsRef.current = ws;
+    } catch (err) {
+      console.warn('WebSocket setup failed for risk analysis tab:', err);
+    }
+
+    return () => {
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [patient.id, patient.current_encounter_id]);
+
   const handleRunFreshPrediction = async () => {
     setIsScoring(true);
     try {
@@ -101,9 +209,9 @@ export const RiskAnalysisTab: React.FC<RiskAnalysisTabProps> = ({ patient }) => 
     }
   };
 
-  const rawProbability = explanation?.prediction || predictionData?.probability || patient.risk_probability || 0.68;
+  const rawProbability = predictionData?.probability || explanation?.prediction || patient.risk_probability || 0.68;
   const riskPercent = Math.round(rawProbability * 100);
-  const riskTier = rawProbability >= 0.70 ? 'Critical' : rawProbability >= 0.45 ? 'High' : rawProbability >= 0.25 ? 'Moderate' : 'Low';
+  const riskTier = predictionData?.risk_level || explanation?.risk_level || (rawProbability >= 0.24 ? 'Critical' : rawProbability >= 0.19 ? 'High' : rawProbability >= 0.14 ? 'Moderate' : 'Low');
 
   // SHAP Chart data
   const shapData = (explanation?.features || [
@@ -123,8 +231,10 @@ export const RiskAnalysisTab: React.FC<RiskAnalysisTabProps> = ({ patient }) => 
 
   return (
     <div className="space-y-6 text-slate-900">
-      {/* Risk Probability Hero Card */}
-      <div className="p-6 bg-slate-900 text-white rounded-xl shadow-xs border border-slate-800">
+      {/* Risk Probability Hero Card with Real-Time Pulse Effect */}
+      <div className={`p-6 bg-slate-900 text-white rounded-xl shadow-xs border transition-all duration-700 ${
+        isLivePulsing ? 'border-sky-400 ring-2 ring-sky-400/50 shadow-lg shadow-sky-500/10' : 'border-slate-800'
+      }`}>
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -137,35 +247,77 @@ export const RiskAnalysisTab: React.FC<RiskAnalysisTabProps> = ({ patient }) => 
               <span className="text-[10px] font-mono px-2 py-0.5 bg-slate-800 text-slate-300 rounded border border-slate-700">
                 prod-v2.1 • LightGBM + XGBoost
               </span>
+              {/* WebSocket Live Stream Connection Badge */}
+              <div className="flex items-center gap-1 px-2 py-0.5 bg-slate-800/80 rounded border border-slate-700 text-[10px]">
+                <span className={`w-2 h-2 rounded-full ${wsConnected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+                <span className={wsConnected ? 'text-emerald-400 font-semibold' : 'text-slate-400'}>
+                  {wsConnected ? 'Live Risk Stream Active' : 'Feed Standby'}
+                </span>
+                {lastLiveTimestamp && (
+                  <span className="text-slate-500 text-[9px] font-mono ml-1">({lastLiveTimestamp})</span>
+                )}
+              </div>
             </div>
-            <h2 className="text-xl font-extrabold tracking-tight text-white">
-              30-Day Hospital Readmission Risk Assessment
+            <h2 className="text-xl font-extrabold tracking-tight text-white flex items-center gap-2">
+              <span>30-Day Hospital Readmission Risk Assessment</span>
+              {isLivePulsing && (
+                <span className="text-xs font-bold px-2 py-0.5 bg-sky-500/20 text-sky-300 border border-sky-400/40 rounded-full animate-bounce">
+                  Live Score Updated
+                </span>
+              )}
             </h2>
             <p className="text-xs text-slate-300 max-w-2xl">
               Trained on 101,766 inpatient diabetic encounters with zero data leakage. Evaluates prior utilization, glycemic severity, medication complexity, and diagnosis trajectory.
             </p>
           </div>
 
-          {/* Risk Probability Score Gauge */}
-          <div className="flex items-center gap-5 bg-slate-800 p-4 rounded-lg border border-slate-700 shrink-0">
+          {/* Risk Probability Score Gauge with Live Trend Direction */}
+          <div className={`flex items-center gap-5 bg-slate-800 p-4 rounded-lg border transition-all duration-500 shrink-0 ${
+            isLivePulsing ? 'border-sky-400 bg-slate-800/95 scale-102' : 'border-slate-700'
+          }`}>
             <div className="text-right">
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                 Predicted Probability
               </div>
-              <div className="text-3xl font-black text-rose-400 leading-none mt-1">
+              <div className="text-3xl font-black text-rose-400 leading-none mt-1 font-mono">
                 {riskPercent}%
               </div>
               <div className="text-xs font-bold uppercase text-rose-300 mt-1">
                 {riskTier} Risk Tier
               </div>
+
+              {/* Dynamic Risk Trend Direction Badge */}
+              <div className="mt-1.5 flex items-center justify-end">
+                {riskTrend === 'up' && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-950/80 text-rose-300 border border-rose-800 animate-pulse">
+                    <TrendingUp className="w-3 h-3 text-rose-400" />
+                    <span>Trending Up ({trendDelta > 0 ? `+${trendDelta}%` : 'Higher'})</span>
+                  </span>
+                )}
+                {riskTrend === 'down' && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-800 animate-pulse">
+                    <TrendingDown className="w-3 h-3 text-emerald-400" />
+                    <span>Trending Down ({trendDelta > 0 ? `-${trendDelta}%` : 'Lower'})</span>
+                  </span>
+                )}
+                {riskTrend === 'flat' && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-700/60 text-slate-300 border border-slate-600">
+                    <Minus className="w-3 h-3 text-slate-400" />
+                    <span>Risk Stable</span>
+                  </span>
+                )}
+                {riskTrend === null && (
+                  <span className="text-[10px] text-slate-500 font-mono">Baseline Encounter</span>
+                )}
+              </div>
             </div>
 
-            <div className="h-10 w-px bg-slate-700"></div>
+            <div className="h-12 w-px bg-slate-700"></div>
 
             <div className="text-left text-[11px] text-slate-300 space-y-0.5">
-              <div><span className="text-slate-500">Threshold:</span> 0.45 (Optimal F1)</div>
-              <div><span className="text-slate-500">Status:</span> Model Verified</div>
-              <div><span className="text-slate-500">Confidence:</span> High (0.91)</div>
+              <div><span className="text-slate-500">Threshold:</span> 0.14 (Optimal F1)</div>
+              <div><span className="text-slate-500">Validation Tiers:</span> Reachable 4-Tier</div>
+              <div><span className="text-slate-500">Model Engine:</span> Real TreeSHAP</div>
             </div>
           </div>
         </div>
@@ -199,7 +351,6 @@ export const RiskAnalysisTab: React.FC<RiskAnalysisTabProps> = ({ patient }) => 
           </div>
         </div>
       </div>
-
 
       {/* Grid: Model Feature Inputs & SHAP Explanations */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

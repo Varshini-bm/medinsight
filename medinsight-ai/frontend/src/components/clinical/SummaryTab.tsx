@@ -13,7 +13,7 @@ import {
   CheckCircle2,
   AlertTriangle
 } from 'lucide-react';
-import { Patient, Encounter, Diagnosis, Observation, LabResult, Medication } from '../../types/clinical';
+import { Patient, Encounter, Diagnosis, Observation, LabResult, Medication, Allergy } from '../../types/clinical';
 
 interface SummaryTabProps {
   patient: Patient;
@@ -22,6 +22,7 @@ interface SummaryTabProps {
   vitals: Observation[];
   labs: LabResult[];
   medications: Medication[];
+  allergies?: Allergy[];
   onNavigateTab: (tabId: string) => void;
 }
 
@@ -32,6 +33,7 @@ export const SummaryTab: React.FC<SummaryTabProps> = ({
   vitals,
   labs,
   medications,
+  allergies = [],
   onNavigateTab,
 }) => {
   const currentEnc = encounters.find((e) => e.is_current) || encounters[0];
@@ -287,6 +289,42 @@ export const SummaryTab: React.FC<SummaryTabProps> = ({
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+
+        {/* Allergies & Sensitivities Card */}
+        <div className="clinical-card p-5 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 mb-3">
+              <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                <ShieldAlert className="w-4 h-4 text-rose-600" />
+                Allergies & Sensitivities ({allergies.length})
+              </h3>
+              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                Safety Priority
+              </span>
+            </div>
+            {allergies.length > 0 ? (
+              <div className="space-y-2">
+                {allergies.map((a) => (
+                  <div key={a.id} className="p-2.5 rounded-md bg-rose-50/50 border border-rose-200">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-900">{a.substance}</span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-rose-600 text-white">
+                        {a.severity}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 mt-1">
+                      <span className="font-semibold">Reaction:</span> {a.reaction}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="p-4 text-center text-xs text-slate-500 bg-slate-50 rounded-lg border border-slate-200">
+                No Known Drug Allergies (NKDA)
+              </div>
+            )}
           </div>
         </div>
       </div>

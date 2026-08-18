@@ -19,10 +19,11 @@ class PostDischargeService:
         Retrieves or generates a complete post-discharge continuity plan for a patient.
         """
         # 1. Check MongoDB persistence first
+        persisted_plan = None
         if db:
-            plan = db["post_discharge_care_plans"].find_one({"patient_id": patient_id})
-            if plan:
-                return plan
+            persisted_plan = db["post_discharge_care_plans"].find_one({"patient_id": patient_id})
+            if persisted_plan and "mrn" in persisted_plan and "discharge_encounter_id" in persisted_plan and "discharge_date" in persisted_plan:
+                return persisted_plan
 
         # 2. Derive from dataset & clinical defaults
         patient = None
@@ -293,6 +294,9 @@ class PostDischargeService:
             "created_at": discharge_date,
             "updated_at": today.isoformat()
         }
+
+        if persisted_plan:
+            plan_doc.update(persisted_plan)
 
         # Auto-persist in MongoDB if available
         if db:

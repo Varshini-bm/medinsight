@@ -10,3 +10,14 @@ def setup_db():
 @pytest.fixture
 def client():
     return TestClient(app)
+
+@pytest.fixture
+def auth_headers(client):
+    response = client.post("/api/auth/login", json={
+        "username": "dr.sarah",
+        "password": "doctor123"
+    })
+    assert response.status_code == 200
+    token = response.json()["data"]["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+

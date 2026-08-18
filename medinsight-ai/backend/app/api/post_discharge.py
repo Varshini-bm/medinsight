@@ -2,7 +2,6 @@ import datetime
 import logging
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from typing import Dict, Any, List, Optional
-from pydantic import BaseModel
 from app.database.mongodb import get_mongodb
 from app.schemas.schemas import (
     ApiResponse, PostDischargeCarePlan, PostDischargePatientSummary,
@@ -76,10 +75,12 @@ def update_patient_post_discharge_plan(
     current_user: CurrentUser = Depends(require_roles(["physician", "care_coordinator", "nurse", "administrator"]))
 ):
     """Updates recovery status, assigned staff, or care coordinator notes."""
-    plan_update["updated_at"] = datetime.datetime.utcnow().isoformat()
+    existing = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
+    merged_plan = {**existing, **plan_update}
+    merged_plan["updated_at"] = datetime.datetime.utcnow().isoformat()
     db["post_discharge_care_plans"].update_one(
         {"patient_id": patient_id},
-        {"$set": plan_update},
+        {"$set": merged_plan},
         upsert=True
     )
     updated = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
@@ -106,12 +107,16 @@ def get_patient_follow_ups(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Returns 4-week follow-up timeline visits."""
-    plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
-    return ApiResponse(
-        success=True,
-        data=[FollowUpVisit(**v) for v in plan.get("follow_up_visits", [])],
-        message="Follow-up visits retrieved"
-    )
+    try:
+        plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
+        visits = plan.get("follow_up_visits") or []
+        return ApiResponse(
+            success=True,
+            data=[FollowUpVisit(**v) for v in visits if isinstance(v, dict)],
+            message="Follow-up visits retrieved"
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
 
 
 @router.patch("/follow-ups/{visit_id}", response_model=ApiResponse[Dict[str, Any]])
@@ -136,12 +141,16 @@ def get_patient_medication_supply(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Returns post-discharge medication supply and adherence status."""
-    plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
-    return ApiResponse(
-        success=True,
-        data=[MedicationSupplyItem(**m) for m in plan.get("medication_supplies", [])],
-        message="Medication supply continuity retrieved"
-    )
+    try:
+        plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
+        supplies = plan.get("medication_supplies") or []
+        return ApiResponse(
+            success=True,
+            data=[MedicationSupplyItem(**m) for m in supplies if isinstance(m, dict)],
+            message="Medication supply continuity retrieved"
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
 
 
 @router.get("/patients/{patient_id}/nutrition-plan", response_model=ApiResponse[NutritionPlanSchema])
@@ -151,12 +160,18 @@ def get_patient_nutrition_plan(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Returns assigned dietician medical nutrition therapy plan."""
-    plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
-    return ApiResponse(
-        success=True,
-        data=NutritionPlanSchema(**plan.get("nutrition_plan")),
-        message="Nutrition plan retrieved"
-    )
+    try:
+        plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
+        nutrition = plan.get("nutrition_plan")
+        if not nutrition or not isinstance(nutrition, dict):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Nutrition plan not found")
+        return ApiResponse(
+            success=True,
+            data=NutritionPlanSchema(**nutrition),
+            message="Nutrition plan retrieved"
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
 
 
 @router.get("/patients/{patient_id}/rehabilitation", response_model=ApiResponse[RehabilitationPlanSchema])
@@ -166,12 +181,18 @@ def get_patient_rehabilitation(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Returns physical/occupational rehabilitation regimen and session history."""
-    plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
-    return ApiResponse(
-        success=True,
-        data=RehabilitationPlanSchema(**plan.get("rehabilitation_plan")),
-        message="Rehabilitation plan retrieved"
-    )
+    try:
+        plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
+        rehab = plan.get("rehabilitation_plan")
+        if not rehab or not isinstance(rehab, dict):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rehabilitation plan not found")
+        return ApiResponse(
+            success=True,
+            data=RehabilitationPlanSchema(**rehab),
+            message="Rehabilitation plan retrieved"
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
 
 
 @router.get("/patients/{patient_id}/coverage", response_model=ApiResponse[PatientCoverageSchema])
@@ -181,12 +202,18 @@ def get_patient_coverage(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Returns insurance coverage details and high-risk emergency support eligibility."""
-    plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
-    return ApiResponse(
-        success=True,
-        data=PatientCoverageSchema(**plan.get("coverage")),
-        message="Coverage details retrieved"
-    )
+    try:
+        plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
+        coverage = plan.get("coverage")
+        if not coverage or not isinstance(coverage, dict):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient coverage not found")
+        return ApiResponse(
+            success=True,
+            data=PatientCoverageSchema(**coverage),
+            message="Coverage details retrieved"
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))
 
 
 @router.post("/patients/{patient_id}/encounters", response_model=ApiResponse[Dict[str, Any]], status_code=status.HTTP_201_CREATED)
@@ -235,9 +262,13 @@ def get_patient_readmission_history(
     current_user: CurrentUser = Depends(get_current_user)
 ):
     """Returns longitudinal readmission event history and 30-day window metrics."""
-    plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
-    return ApiResponse(
-        success=True,
-        data=[ReadmissionEventSchema(**r) for r in plan.get("readmissions", [])],
-        message="Readmission history retrieved"
-    )
+    try:
+        plan = post_discharge_service.get_post_discharge_plan(patient_id, db=db)
+        readmissions = plan.get("readmissions") or []
+        return ApiResponse(
+            success=True,
+            data=[ReadmissionEventSchema(**r) for r in readmissions if isinstance(r, dict)],
+            message="Readmission history retrieved"
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(ve))

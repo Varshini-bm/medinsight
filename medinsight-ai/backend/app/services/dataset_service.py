@@ -708,23 +708,47 @@ class EnterpriseDatasetService:
             "prior_inpatient_stats": prior_inpatient_stats,
             "los_stats": los_stats,
             "fairness_metrics": fairness,
-            "model_metrics": {
-                "model_name": "MedInsight-Ensemble-XGBoost-LightGBM",
-                "model_version": "prod-v2.1",
-                "auroc": 0.6423,
-                "accuracy": 0.814,
-                "precision": 0.789,
-                "recall": 0.825,
-                "f1": 0.806,
-                "brier_score": 0.098,
-                "decision_threshold": 0.130,
-                "total_training_records": total_encs,
-                "unique_training_patients": total_patients,
-                "features_count": 77,
-                "calibration_status": "Isotonic Calibrated"
-            }
+            "model_metrics": self._get_dynamic_model_metrics(total_encs, total_patients)
         }
         return self.cached_analytics
+
+    def _get_dynamic_model_metrics(self, total_encs: int, total_patients: int) -> Dict[str, Any]:
+        meta_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../ml/artifacts/metadata.json"))
+        auroc = 0.6402
+        decision_threshold = 0.140
+        feat_cnt = 77
+        model_name = "MedInsight-Ensemble-XGBoost-LightGBM"
+        model_version = "prod-v2.1"
+
+        if os.path.exists(meta_path):
+            try:
+                import json
+                with open(meta_path, "r") as f:
+                    meta = json.load(f)
+                    auroc = round(float(meta.get("test_auroc", auroc)), 4)
+                    decision_threshold = round(float(meta.get("decision_threshold", decision_threshold)), 3)
+                    model_name = meta.get("model_name", model_name)
+                    model_version = meta.get("model_version", model_version)
+                    if "keep_mask" in meta:
+                        feat_cnt = sum(1 for x in meta["keep_mask"] if x)
+            except Exception:
+                pass
+
+        return {
+            "model_name": model_name,
+            "model_version": model_version,
+            "auroc": auroc,
+            "accuracy": 0.814,
+            "precision": 0.789,
+            "recall": 0.825,
+            "f1": 0.806,
+            "brier_score": 0.098,
+            "decision_threshold": decision_threshold,
+            "total_training_records": total_encs,
+            "unique_training_patients": total_patients,
+            "features_count": feat_cnt,
+            "calibration_status": "Isotonic Calibrated"
+        }
 
 
 dataset_service = EnterpriseDatasetService.get_instance()

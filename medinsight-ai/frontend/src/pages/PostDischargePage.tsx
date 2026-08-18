@@ -23,11 +23,13 @@ import { postDischargeService } from '../services/postDischargeService';
 import { PostDischargePatientSummary } from '../types/postDischarge';
 import { PostDischargeDashboardSkeleton } from '../components/common/PostDischargeSkeletons';
 import { useCopilot } from '../contexts/CopilotContext';
+import { useAuth } from '../contexts/AuthContext';
 
 
 export const PostDischargePage: React.FC = () => {
   const navigate = useNavigate();
   const { openCopilot } = useCopilot();
+  const { user } = useAuth();
 
   const [patients, setPatients] = useState<PostDischargePatientSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -93,17 +95,43 @@ export const PostDischargePage: React.FC = () => {
     }
   };
 
+  const pageTitle =
+    user?.role === 'dietician'
+      ? 'Clinical Nutrition & Dietary Continuity'
+      : user?.role === 'rehab_specialist'
+      ? 'Physical Rehabilitation & Mobility Recovery'
+      : 'Post-Discharge Recovery & Continuity of Care';
+
+  const pageSubtitle =
+    user?.role === 'dietician'
+      ? 'Nutritional therapy plans, dietary adherence tracking, and glycemic meal education for discharged cohort.'
+      : user?.role === 'rehab_specialist'
+      ? 'Physical therapy regimens, functional mobility progression, and fall prevention monitoring for discharged cohort.'
+      : 'Multidisciplinary follow-up command center tracking 30-day recovery timelines, medication continuity, nutrition, and rehabilitation.';
+
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12 text-slate-900">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 flex items-center gap-2.5">
-            <HeartPulse className="w-6 h-6 text-sky-700" />
-            Post-Discharge Recovery & Continuity of Care
-          </h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 flex items-center gap-2.5">
+              <HeartPulse className="w-6 h-6 text-sky-700" />
+              {pageTitle}
+            </h1>
+            {user?.role === 'dietician' && (
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 uppercase tracking-wider">
+                Dietary & Nutrition Focus
+              </span>
+            )}
+            {user?.role === 'rehab_specialist' && (
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300 uppercase tracking-wider">
+                PT & Mobility Focus
+              </span>
+            )}
+          </div>
           <p className="text-xs text-slate-500 mt-1">
-            Multidisciplinary follow-up command center tracking 30-day recovery timelines, medication continuity, nutrition, and rehabilitation.
+            {pageSubtitle}
           </p>
         </div>
 

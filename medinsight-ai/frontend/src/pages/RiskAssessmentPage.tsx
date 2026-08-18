@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   BrainCircuit,
@@ -7,6 +7,9 @@ import {
   CheckCircle2,
   AlertCircle,
   TrendingDown,
+  TrendingUp,
+  Minus,
+  Radio,
   Info,
   Sparkles,
   ArrowRight,
@@ -55,6 +58,15 @@ export const RiskAssessmentPage: React.FC = () => {
   const [loadingStep, setLoadingStep] = useState<string>('Retrieving encounter data...');
   const [error, setError] = useState<string | null>(null);
   const [isScoring, setIsScoring] = useState<boolean>(false);
+
+  // Real-Time Live WebSocket & Trend Direction State
+  const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [riskTrend, setRiskTrend] = useState<'up' | 'down' | 'flat' | null>(null);
+  const [trendDelta, setTrendDelta] = useState<number>(0);
+  const [isLivePulsing, setIsLivePulsing] = useState<boolean>(false);
+  const [lastLiveTimestamp, setLastLiveTimestamp] = useState<string | null>(null);
+  const previousProbRef = useRef<number | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
 
   // What-If Simulation State
   const [simulation, setSimulation] = useState<SimulationInput>({
@@ -118,6 +130,102 @@ export const RiskAssessmentPage: React.FC = () => {
     fetchRiskAssessment();
   }, [paramPatientId, encounterId]);
 
+  // Live WebSocket Connection for Bedside Vitals / Risk Streaming
+  const currentPatientId = activePatientId || patient?.id || 1;
+
+  useEffect(() => {
+    if (!currentPatientId) return;
+
+    setWsConnected(false);
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+
+    try {
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsHost = window.location.hostname || 'localhost';
+      const encId = encounterId || '1';
+      const wsUrl = `${wsProtocol}//${wsHost}:8000/ws/patients/${currentPatientId}/encounters/${encId}/vitals`;
+      const ws = new WebSocket(wsUrl);
+
+      ws.onopen = () => {
+        setWsConnected(true);
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data);
+          if (message.type === 'RISK_SCORE_UPDATED' && message.data) {
+            const newProb = Number(message.data.probability);
+            const prevProb = previousProbRef.current !== null ? previousProbRef.current : (riskData?.prediction?.probability || 0.68);
+            const diff = newProb - prevProb;
+
+            if (Math.abs(diff) >= 0.005) {
+              setRiskTrend(diff > 0 ? 'up' : 'down');
+              setTrendDelta(Math.round(Math.abs(diff) * 100));
+            } else {
+              setRiskTrend('flat');
+              setTrendDelta(0);
+            }
+
+            previousProbRef.current = newProb;
+            setLastLiveTimestamp(new Date().toLocaleTimeString());
+
+            setRiskData((prev: any) => {
+              if (!prev) return prev;
+              return {
+                ...prev,
+                prediction: {
+                  ...(prev.prediction || {}),
+                  probability: newProb,
+                  risk_level: message.data.risk_level,
+                  predicted_class: message.data.predicted_class,
+                  decision_threshold: message.data.decision_threshold
+                },
+                explanation: {
+                  ...(prev.explanation || {}),
+                  prediction: newProb,
+                  risk_level: message.data.risk_level,
+                  features: message.data.top_factors ? message.data.top_factors.map((f: any) => ({
+                    feature: f.feature,
+                    value: `${f.importance_pct || 10.0}%`,
+                    contribution: f.contribution,
+                    direction: f.direction
+                  })) : (prev.explanation?.features || [])
+                }
+              };
+            });
+
+            setIsLivePulsing(true);
+            setTimeout(() => setIsLivePulsing(false), 3000);
+          }
+        } catch (e) {
+          console.warn('Risk assessment WS message parse error:', e);
+        }
+      };
+
+      ws.onclose = () => {
+        setWsConnected(false);
+      };
+
+      ws.onerror = () => {
+        setWsConnected(false);
+      };
+
+      wsRef.current = ws;
+    } catch (err) {
+      console.warn('WebSocket connect error in RiskAssessmentPage:', err);
+    }
+
+    return () => {
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [currentPatientId, encounterId]);
+
   const handleReScore = async () => {
     setIsScoring(true);
     try {
@@ -130,8 +238,6 @@ export const RiskAssessmentPage: React.FC = () => {
       setIsScoring(false);
     }
   };
-
-  const currentPatientId = activePatientId || patient?.id || 1;
 
   const handleRunSimulation = async () => {
     setIsSimulating(true);
@@ -284,7 +390,9 @@ export const RiskAssessmentPage: React.FC = () => {
       </div>
 
       {/* Hero Decision Support Prediction Card */}
-      <div className="p-6 bg-slate-900 text-white rounded-xl shadow-xs border border-slate-800 space-y-4">
+      <div className={`p-6 bg-slate-900 text-white rounded-xl shadow-xs border transition-all duration-700 space-y-4 ${
+        isLivePulsing ? 'border-sky-400 ring-2 ring-sky-400/50 shadow-lg shadow-sky-500/10' : 'border-slate-800'
+      }`}>
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -297,35 +405,77 @@ export const RiskAssessmentPage: React.FC = () => {
               <span className="text-[10px] font-mono px-2 py-0.5 bg-slate-800 text-slate-300 rounded border border-slate-700">
                 Model: {metadata.model_name || 'MedInsight-Ensemble-XGBoost-LightGBM'}
               </span>
+              {/* WebSocket Live Stream Connection Badge */}
+              <div className="flex items-center gap-1 px-2 py-0.5 bg-slate-800/80 rounded border border-slate-700 text-[10px]">
+                <span className={`w-2 h-2 rounded-full ${wsConnected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
+                <span className={wsConnected ? 'text-emerald-400 font-semibold' : 'text-slate-400'}>
+                  {wsConnected ? 'Live Risk Stream Active' : 'Feed Standby'}
+                </span>
+                {lastLiveTimestamp && (
+                  <span className="text-slate-500 text-[9px] font-mono ml-1">({lastLiveTimestamp})</span>
+                )}
+              </div>
             </div>
-            <h2 className="text-2xl font-black tracking-tight text-white">
-              30-Day Hospital Readmission Risk
+            <h2 className="text-2xl font-black tracking-tight text-white flex items-center gap-2">
+              <span>30-Day Hospital Readmission Risk</span>
+              {isLivePulsing && (
+                <span className="text-xs font-bold px-2 py-0.5 bg-sky-500/20 text-sky-300 border border-sky-400/40 rounded-full animate-bounce">
+                  Live Score Updated
+                </span>
+              )}
             </h2>
             <p className="text-xs text-slate-300 max-w-2xl">
               Multi-variable probability derived from the trained gradient-boosted ensemble. Evaluates inpatient length of stay, prior utilization, glycemic severity, and medication modifications with zero target data leakage.
             </p>
           </div>
 
-          {/* Probability Metric Display */}
-          <div className="flex items-center gap-6 bg-slate-800 p-5 rounded-xl border border-slate-700 shrink-0">
+          {/* Probability Metric Display with Live Trend Direction */}
+          <div className={`flex items-center gap-6 bg-slate-800 p-5 rounded-xl border transition-all duration-500 shrink-0 ${
+            isLivePulsing ? 'border-sky-400 bg-slate-800/95 scale-102' : 'border-slate-700'
+          }`}>
             <div className="text-right">
               <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                 Predicted Probability
               </div>
-              <div className="text-4xl font-black text-rose-400 leading-none mt-1">
+              <div className="text-4xl font-black text-rose-400 leading-none mt-1 font-mono">
                 {riskPercent}%
               </div>
               <div className="text-xs font-bold uppercase text-rose-300 mt-1">
                 {riskTier} Risk Category
               </div>
+
+              {/* Dynamic Risk Trend Direction Badge */}
+              <div className="mt-1.5 flex items-center justify-end">
+                {riskTrend === 'up' && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-950/80 text-rose-300 border border-rose-800 animate-pulse">
+                    <TrendingUp className="w-3 h-3 text-rose-400" />
+                    <span>Trending Up ({trendDelta > 0 ? `+${trendDelta}%` : 'Higher'})</span>
+                  </span>
+                )}
+                {riskTrend === 'down' && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-950/80 text-emerald-300 border border-emerald-800 animate-pulse">
+                    <TrendingDown className="w-3 h-3 text-emerald-400" />
+                    <span>Trending Down ({trendDelta > 0 ? `-${trendDelta}%` : 'Lower'})</span>
+                  </span>
+                )}
+                {riskTrend === 'flat' && (
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-700/60 text-slate-300 border border-slate-600">
+                    <Minus className="w-3 h-3 text-slate-400" />
+                    <span>Risk Stable</span>
+                  </span>
+                )}
+                {riskTrend === null && (
+                  <span className="text-[10px] text-slate-500 font-mono">Baseline Encounter</span>
+                )}
+              </div>
             </div>
 
-            <div className="h-12 w-px bg-slate-700"></div>
+            <div className="h-14 w-px bg-slate-700"></div>
 
             <div className="text-left text-[11px] text-slate-300 space-y-1">
-              <div><span className="text-slate-500">Predicted Class:</span> {prediction.predicted_class === 1 ? 'High Risk (1)' : 'Low Risk (0)'}</div>
-              <div><span className="text-slate-500">Decision Threshold:</span> {metadata.threshold || '0.45'}</div>
-              <div><span className="text-slate-500">Test AUROC:</span> {metadata.test_auroc ? metadata.test_auroc.toFixed(4) : '0.6423'}</div>
+              <div><span className="text-slate-500">Predicted Class:</span> {prediction.predicted_class || (rawProbability >= (metadata.threshold || 0.14) ? 'Readmission (<30 Days)' : 'No Readmission')}</div>
+              <div><span className="text-slate-500">Decision Threshold:</span> {metadata.threshold || '0.14'}</div>
+              <div><span className="text-slate-500">Test AUROC:</span> {metadata.test_auroc ? metadata.test_auroc.toFixed(4) : '0.6402'}</div>
             </div>
           </div>
         </div>

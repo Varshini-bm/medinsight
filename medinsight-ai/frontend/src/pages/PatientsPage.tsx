@@ -23,8 +23,10 @@ import {
 } from 'lucide-react';
 import { patientService } from '../services/patientService';
 import { DatasetPatient, DatasetQueryResult } from '../types/clinical';
+import { useAuth } from '../contexts/AuthContext';
 
 export const PatientsPage: React.FC = () => {
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [datasetData, setDatasetData] = useState<DatasetQueryResult | null>(null);
@@ -93,13 +95,24 @@ export const PatientsPage: React.FC = () => {
             <span className="p-2 bg-sky-50 text-sky-600 rounded-xl">
               <Users className="w-5 h-5" />
             </span>
-            <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
-              Patient Master Directory & Longitudinal Clinical Cohort
-            </h1>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
+                  {user?.role === 'nurse' ? 'Inpatient Nursing Census & Floor Cohort' : 'Patient Master Directory & Longitudinal Clinical Cohort'}
+                </h1>
+                {user?.role === 'nurse' && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800 border border-sky-300 uppercase tracking-wider">
+                    Nurse Shift Active View
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                {user?.role === 'nurse'
+                  ? 'Inpatient Medical Ward 5B bed census, bedside vitals monitoring, and risk surveillance for active inpatients.'
+                  : 'Complete clinical dataset indexing 101,766 hospital admissions across 71,518 unique patients with trained ML ensemble risk scoring.'}
+              </p>
+            </div>
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Complete clinical dataset indexing <strong>101,766 hospital admissions</strong> across <strong>71,518 unique patients</strong> with trained ML ensemble risk scoring.
-          </p>
         </div>
 
         <div className="flex items-center gap-3 flex-wrap">

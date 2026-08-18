@@ -1,4 +1,5 @@
 import datetime
+import logging
 import time
 import random
 from fastapi import APIRouter, Depends, HTTPException, status, Query
@@ -16,8 +17,10 @@ from app.security.dependencies import get_current_user, require_roles, CurrentUs
 from app.services.prediction_service import prediction_service
 from app.services.explainability_service import explainability_service
 from app.services.recommendation_service import recommendation_service
+from app.services.dataset_service import dataset_service
 
 router = APIRouter(prefix="/patients", tags=["Patients & Longitudinal EHR"])
+logger = logging.getLogger("medinsight.patients")
 
 
 @router.get("/dataset")
@@ -970,7 +973,93 @@ async def record_vital(
     try:
         await vitals_ws_manager.broadcast_observation(patient_id, encounter_id, doc)
     except Exception as e:
-        logger.warning(f"WebSocket broadcast error: {e}")
+        logger.warning(f"WebSocket observation broadcast error: {e}")
+
+    # Automatic Real-Time Readmission Risk Re-Score
+    try:
+        from app.services.dataset_service import dataset_service
+        from app.ml.model_loader import get_model
+
+        patient_doc = db["patients"].find_one({"id": patient_id}) if db else None
+        if not patient_doc:
+            patient_doc = dataset_service.get_patient_by_id(patient_id)
+
+        enc = None
+        all_encs = list(db["encounters"].find({"patient_id": patient_id})) if db else []
+        for e in all_encs:
+            if str(e.get("id")) == str(encounter_id) or str(e.get("encounter_id")) == str(encounter_id):
+                enc = e
+                break
+        if not enc and all_encs:
+            enc = all_encs[0]
+        if not enc:
+            ds_encs = dataset_service.get_patient_encounters(patient_id)
+            for e in ds_encs:
+                if str(e.get("id")) == str(encounter_id) or str(e.get("encounter_id")) == str(encounter_id):
+                    enc = e
+                    break
+            if not enc and ds_encs:
+                enc = ds_encs[0]
+            elif not enc:
+                enc = dict(patient_doc) if patient_doc else {}
+        else:
+            enc = dict(enc)
+
+        # Update clinical parameters based on new vital reading
+        if obs_type in ("blood_glucose", "glucose"):
+            try:
+                glu_val = float(raw_val)
+                if glu_val > 300:
+                    enc["max_glu_serum"] = ">300"
+                elif glu_val > 200:
+                    enc["max_glu_serum"] = ">200"
+                else:
+                    enc["max_glu_serum"] = "Norm"
+            except (ValueError, TypeError):
+                pass
+        elif obs_type in ("a1c", "hba1c"):
+            try:
+                a1c_val = float(raw_val)
+                if a1c_val > 8:
+                    enc["A1Cresult"] = ">8"
+                elif a1c_val > 7:
+                    enc["A1Cresult"] = ">7"
+                else:
+                    enc["A1Cresult"] = "Norm"
+            except (ValueError, TypeError):
+                pass
+
+        enc["num_lab_procedures"] = float(enc.get("num_lab_procedures", 30)) + 1
+
+        model = get_model()
+        score_res = model.score_encounter(enc, patient_doc)
+        factors = model.explain_encounter(enc, patient_doc)
+
+        risk_payload = {
+            "patient_id": patient_id,
+            "encounter_id": enc.get("encounter_id", str(enc.get("id", encounter_id))),
+            "probability": score_res["probability"],
+            "risk_level": score_res["risk_level"],
+            "predicted_class": score_res["predicted_class"],
+            "decision_threshold": score_res["decision_threshold"],
+            "top_factors": factors,
+            "timestamp": now.isoformat()
+        }
+
+        # Update database state
+        if db and patient_doc:
+            db["patients"].update_one(
+                {"id": patient_id},
+                {"$set": {
+                    "risk_probability": score_res["probability"],
+                    "risk_level": score_res["risk_level"]
+                }}
+            )
+
+        # Broadcast live risk update across WebSocket
+        await vitals_ws_manager.broadcast_risk_update(patient_id, encounter_id, risk_payload)
+    except Exception as e:
+        logger.warning(f"WebSocket risk broadcast error: {e}")
 
     log_audit_event(
         db=db,
@@ -1074,12 +1163,12 @@ def get_encounter_risk_assessment(
             "prediction": pred_res,
             "explanation": expl_res,
             "model_metadata": {
-                "model_name": "MedInsight-Ensemble-XGBoost-LightGBM",
-                "model_version": "prod-v2.1",
+                "model_name": model.model_name,
+                "model_version": model.model_version,
                 "model_source": "diabetes_readmission_notebook_final",
                 "dataset_source": "diabetic_data.csv",
-                "threshold": 0.45,
-                "test_auroc": 0.6423
+                "threshold": score_res["decision_threshold"],
+                "test_auroc": float(model.metadata.get("test_auroc", 0.6402))
             }
         },
         message="Encounter readmission risk assessment computed successfully"
@@ -1216,5 +1305,8 @@ def get_recommendations(patient_id: int, db=Depends(get_mongodb), current_user: 
     recs = list(db["recommendations"].find({"patient_id": patient_id}))
     if not recs:
         recs = dataset_service.get_patient_recommendations(patient_id)
+        if db and recs:
+            for r in recs:
+                db["recommendations"].insert_one(dict(r))
     return ApiResponse(success=True, data=[RecommendationSchema(**r) for r in recs])
 

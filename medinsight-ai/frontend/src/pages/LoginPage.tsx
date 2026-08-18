@@ -1,24 +1,30 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Building2, Lock, User, ShieldAlert, ArrowRight, ShieldCheck } from 'lucide-react';
+import { Building2, Lock, User, ShieldAlert, ArrowRight, ShieldCheck, Sparkles } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { authService } from '../services/authService';
+import { getDefaultRouteForRole } from '../config/roleAccess';
 
 export const LoginPage: React.FC = () => {
-  const [username, setUsername] = useState('dr.sarah');
-  const [password, setPassword] = useState('doctor123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   const { login } = useAuth();
   const navigate = useNavigate();
 
+  // Demo mode is strictly disabled by default; only enabled if explicit env flag is set to 'true'
+  const isDemoMode = import.meta.env.VITE_DEMO_MODE === 'true';
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
     setError(null);
     try {
-      await login(username, password);
-      navigate('/');
+      const loggedUser = await login(username, password);
+      const targetRoute = getDefaultRouteForRole(loggedUser.role);
+      navigate(targetRoute, { replace: true });
     } catch (err: any) {
       setError(err.response?.data?.detail || 'Invalid clinical credentials.');
     } finally {
@@ -32,8 +38,9 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
     setError(null);
     try {
-      await login(u, p);
-      navigate('/');
+      const loggedUser = await login(u, p);
+      const targetRoute = getDefaultRouteForRole(loggedUser.role);
+      navigate(targetRoute, { replace: true });
     } catch (err: any) {
       setError('Unable to authenticate staff account.');
     } finally {
@@ -114,7 +121,7 @@ export const LoginPage: React.FC = () => {
             <button
               type="submit"
               disabled={isLoading}
-              className="w-full py-2.5 bg-sky-700 hover:bg-sky-800 text-white font-bold rounded-lg shadow-xs transition-colors flex items-center justify-center gap-2 text-xs uppercase tracking-wider"
+              className="w-full py-2.5 bg-sky-700 hover:bg-sky-800 text-white font-bold rounded-lg shadow-xs transition-colors flex items-center justify-center gap-2 text-xs uppercase tracking-wider cursor-pointer"
             >
               {isLoading ? (
                 <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
@@ -127,49 +134,70 @@ export const LoginPage: React.FC = () => {
             </button>
           </form>
 
-          {/* Quick Staff Presets */}
-          <div className="mt-6 pt-4 border-t border-slate-200 space-y-2">
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider text-center">
-              Hospital Staff Directory (1-Click Login)
+          {/* Quick Staff Presets - Gated strictly behind VITE_DEMO_MODE */}
+          {isDemoMode && (
+            <div className="mt-6 pt-4 border-t border-slate-200 space-y-2">
+              <div className="text-[10px] font-bold text-amber-700 uppercase tracking-wider text-center flex items-center justify-center gap-1">
+                <Sparkles className="w-3 h-3 text-amber-600" />
+                <span>Demo Mode: Hospital Staff Presets</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => handleQuickLogin('dr.sarah', 'doctor123')}
+                  className="p-2 bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-sky-900 rounded border border-slate-200 text-left transition-colors font-medium"
+                >
+                  <div className="font-bold text-xs text-slate-900">Dr. Sarah Mitchell</div>
+                  <div className="text-[10px] text-slate-500">Physician (Overview)</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleQuickLogin('nurse.emily', 'nurse123')}
+                  className="p-2 bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-sky-900 rounded border border-slate-200 text-left transition-colors font-medium"
+                >
+                  <div className="font-bold text-xs text-slate-900">Nurse Emily Watson</div>
+                  <div className="text-[10px] text-slate-500">Inpatient RN (Census)</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleQuickLogin('coordinator.alex', 'coordinator123')}
+                  className="p-2 bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-sky-900 rounded border border-slate-200 text-left transition-colors font-medium"
+                >
+                  <div className="font-bold text-xs text-slate-900">Alex Rivera, MSW</div>
+                  <div className="text-[10px] text-slate-500">Care Coordinator (High-Risk)</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleQuickLogin('dietician.elena', 'dietician123')}
+                  className="p-2 bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-sky-900 rounded border border-slate-200 text-left transition-colors font-medium"
+                >
+                  <div className="font-bold text-xs text-slate-900">Elena Rostova, RD</div>
+                  <div className="text-[10px] text-slate-500">Dietician (Post-Discharge)</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleQuickLogin('rehab.david', 'rehab123')}
+                  className="p-2 bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-sky-900 rounded border border-slate-200 text-left transition-colors font-medium"
+                >
+                  <div className="font-bold text-xs text-slate-900">David Chen, DPT</div>
+                  <div className="text-[10px] text-slate-500">Rehab Specialist</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleQuickLogin('admin', 'admin123')}
+                  className="p-2 bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-sky-900 rounded border border-slate-200 text-left transition-colors font-medium"
+                >
+                  <div className="font-bold text-xs text-slate-900">Administrator</div>
+                  <div className="text-[10px] text-slate-500">System Health & Admin</div>
+                </button>
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('dr.sarah', 'doctor123')}
-                className="p-2 bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-sky-900 rounded border border-slate-200 text-left transition-colors font-medium"
-              >
-                <div className="font-bold text-xs text-slate-900">Dr. Sarah Mitchell</div>
-                <div className="text-[10px] text-slate-500">Attending Physician</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('nurse.emily', 'nurse123')}
-                className="p-2 bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-sky-900 rounded border border-slate-200 text-left transition-colors font-medium"
-              >
-                <div className="font-bold text-xs text-slate-900">Nurse Emily Watson</div>
-                <div className="text-[10px] text-slate-500">Inpatient RN</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('coordinator.alex', 'coordinator123')}
-                className="p-2 bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-sky-900 rounded border border-slate-200 text-left transition-colors font-medium"
-              >
-                <div className="font-bold text-xs text-slate-900">Alex Rivera, MSW</div>
-                <div className="text-[10px] text-slate-500">Care Coordinator</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('admin', 'admin123')}
-                className="p-2 bg-slate-50 hover:bg-sky-50 text-slate-800 hover:text-sky-900 rounded border border-slate-200 text-left transition-colors font-medium"
-              >
-                <div className="font-bold text-xs text-slate-900">System Administrator</div>
-                <div className="text-[10px] text-slate-500">Clinical Informatics</div>
-              </button>
-            </div>
-          </div>
+          )}
         </div>
 
         {/* Compliance Footer Notice */}

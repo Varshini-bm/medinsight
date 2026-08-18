@@ -17,10 +17,10 @@ import {
   Bot,
   Download,
   Printer,
-  CheckCircle2,
-  Check,
   HeartPulse,
-  Sparkles
+  Sparkles,
+  Layers,
+  ChevronRight
 } from 'lucide-react';
 import { patientService } from '../services/patientService';
 import { ehrService } from '../services/ehrService';
@@ -34,7 +34,6 @@ import { SummaryTab } from '../components/clinical/SummaryTab';
 import { EncountersTab } from '../components/clinical/EncountersTab';
 import { DiagnosesTab } from '../components/clinical/DiagnosesTab';
 import { MedicationsTab } from '../components/clinical/MedicationsTab';
-import { AllergiesTab } from '../components/clinical/AllergiesTab';
 import { VitalsTab } from '../components/clinical/VitalsTab';
 import { LabsTab } from '../components/clinical/LabsTab';
 import { ProceduresTab } from '../components/clinical/ProceduresTab';
@@ -51,9 +50,52 @@ export const PatientEhrPage: React.FC = () => {
   const navigate = useNavigate();
   const { setActivePatientContext, openCopilot } = useCopilot();
 
-
   const patientId = id ? Number(id) : null;
-  const currentTab = searchParams.get('tab') || 'summary';
+  const rawTab = searchParams.get('tab') || 'summary';
+
+  // Normalize legacy tab keys into consolidated 6 EHR tabs
+  const getNormalizedTab = (tab: string): { mainTab: string; defaultSubTab?: string } => {
+    switch (tab) {
+      case 'encounters':
+        return { mainTab: 'chart', defaultSubTab: 'encounters' };
+      case 'diagnoses':
+        return { mainTab: 'chart', defaultSubTab: 'diagnoses' };
+      case 'procedures':
+        return { mainTab: 'chart', defaultSubTab: 'procedures' };
+      case 'notes':
+        return { mainTab: 'chart', defaultSubTab: 'notes' };
+      case 'vitals':
+        return { mainTab: 'vitals-labs', defaultSubTab: 'vitals' };
+      case 'labs':
+        return { mainTab: 'vitals-labs', defaultSubTab: 'labs' };
+      case 'risk':
+        return { mainTab: 'risk-discharge', defaultSubTab: 'risk' };
+      case 'discharge':
+        return { mainTab: 'risk-discharge', defaultSubTab: 'discharge' };
+      case 'post-discharge':
+        return { mainTab: 'risk-discharge', defaultSubTab: 'post-discharge' };
+      case 'chat':
+        return { mainTab: 'copilot' };
+      case 'allergies':
+        return { mainTab: 'summary' };
+      default:
+        return { mainTab: tab };
+    }
+  };
+
+  const normalized = getNormalizedTab(rawTab);
+  const currentTab = normalized.mainTab;
+
+  // Sub-section states for consolidated tabs
+  const [chartSubSection, setChartSubSection] = useState<'encounters' | 'diagnoses' | 'procedures' | 'notes'>(
+    (normalized.defaultSubTab as any) || 'encounters'
+  );
+  const [vitalsLabsSubSection, setVitalsLabsSubSection] = useState<'vitals' | 'labs'>(
+    (normalized.defaultSubTab as any) || 'vitals'
+  );
+  const [riskDischargeSubSection, setRiskDischargeSubSection] = useState<'risk' | 'discharge' | 'post-discharge'>(
+    (normalized.defaultSubTab as any) || 'risk'
+  );
 
   // Data states
   const [patient, setPatient] = useState<Patient | null>(null);
@@ -129,24 +171,40 @@ export const PatientEhrPage: React.FC = () => {
     loadAllPatientData();
   }, [patientId]);
 
-
   const handleTabChange = (tabKey: string) => {
     setSearchParams({ tab: tabKey });
   };
 
+  // Consolidated 6 EHR Main Tabs
   const tabs = [
     { id: 'summary', label: 'Summary', icon: Activity },
-    { id: 'encounters', label: `Encounters (${encounters.length})`, icon: Calendar },
-    { id: 'diagnoses', label: `Diagnoses (${diagnoses.length})`, icon: FileText },
-    { id: 'medications', label: `Medications (${medications.filter(m => m.is_active).length})`, icon: Pill },
-    { id: 'allergies', label: `Allergies (${allergies.length})`, icon: ShieldAlert },
-    { id: 'vitals', label: 'Vitals', icon: Heart },
-    { id: 'labs', label: `Labs (${labs.length})`, icon: FlaskConical },
-    { id: 'procedures', label: `Procedures (${procedures.length})`, icon: Stethoscope },
-    { id: 'notes', label: `Clinical Notes (${notes.length})`, icon: BookOpen },
-    { id: 'risk', label: 'Readmission Risk (ML)', icon: BrainCircuit, badge: `${Math.round((patient?.risk_probability || 0.68) * 100)}% Risk` },
-    { id: 'post-discharge', label: 'Post-Discharge Recovery', icon: HeartPulse, badge: 'Care Continuity' },
-    { id: 'discharge', label: 'Discharge Plan', icon: ClipboardCheck, badge: 'Active' },
+    {
+      id: 'chart',
+      label: `Chart (${encounters.length + diagnoses.length + procedures.length + notes.length})`,
+      icon: FileText
+    },
+    {
+      id: 'vitals-labs',
+      label: `Vitals & Labs (${labs.length})`,
+      icon: HeartPulse
+    },
+    {
+      id: 'medications',
+      label: `Medications (${medications.filter(m => m.is_active).length})`,
+      icon: Pill
+    },
+    {
+      id: 'risk-discharge',
+      label: 'Risk & Discharge',
+      icon: BrainCircuit,
+      badge: `${Math.round((patient?.risk_probability || 0.68) * 100)}% Risk`
+    },
+    {
+      id: 'copilot',
+      label: 'Copilot AI',
+      icon: Bot,
+      badge: 'CDS'
+    }
   ];
 
   if (isLoading) {
@@ -170,13 +228,13 @@ export const PatientEhrPage: React.FC = () => {
         <div className="flex justify-center gap-3 pt-2">
           <button
             onClick={() => navigate('/patients')}
-            className="px-4 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-xs font-bold transition"
+            className="px-4 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-xs font-bold transition cursor-pointer"
           >
             Open Patient Census
           </button>
           <button
             onClick={() => navigate('/patients/new')}
-            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition border border-slate-300"
+            className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition border border-slate-300 cursor-pointer"
           >
             Admit New Patient
           </button>
@@ -208,7 +266,7 @@ export const PatientEhrPage: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             onClick={() => navigate('/patients')}
-            className="p-1.5 bg-white border border-slate-300 rounded text-slate-700 hover:text-slate-900 hover:bg-slate-100 transition"
+            className="p-1.5 bg-white border border-slate-300 rounded text-slate-700 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
             title="Back to Inpatient Census"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -222,7 +280,7 @@ export const PatientEhrPage: React.FC = () => {
           {/* Ask Copilot Context Button */}
           <button
             onClick={() => openCopilot('GENERAL_SUMMARY', `Provide a comprehensive clinical synthesis for ${patient.first_name} ${patient.last_name}.`)}
-            className="px-3 py-1.5 bg-sky-50 hover:bg-sky-100/80 text-sky-900 border border-sky-300 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition"
+            className="px-3 py-1.5 bg-sky-50 hover:bg-sky-100/80 text-sky-900 border border-sky-300 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-sky-600" />
             <span>Ask Copilot Review</span>
@@ -251,7 +309,7 @@ export const PatientEhrPage: React.FC = () => {
       {/* Scoped Patient Vitals Panel */}
       <VitalsPanel patientId={patient.id} encounterId={patient.current_encounter_id} />
 
-      {/* EHR Tab Navigation Bar */}
+      {/* Consolidated 6-Tab EHR Navigation Bar */}
       <div className="bg-white border border-slate-200 rounded-xl p-1 shadow-xs overflow-x-auto flex items-center gap-1 custom-scrollbar">
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -260,7 +318,7 @@ export const PatientEhrPage: React.FC = () => {
             <button
               key={tab.id}
               onClick={() => handleTabChange(tab.id)}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
                 isActive
                   ? 'bg-sky-700 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -273,7 +331,7 @@ export const PatientEhrPage: React.FC = () => {
                   className={`text-[10px] px-1.5 py-0.2 rounded font-black ${
                     isActive
                       ? 'bg-white/20 text-white'
-                      : tab.id === 'risk'
+                      : tab.id === 'risk-discharge'
                       ? 'bg-rose-100 text-rose-700 border border-rose-200'
                       : 'bg-emerald-100 text-emerald-700 border border-emerald-200'
                   }`}
@@ -288,6 +346,7 @@ export const PatientEhrPage: React.FC = () => {
 
       {/* Tab View Content */}
       <div className="mt-4">
+        {/* Tab 1: Consolidated Summary (merges Summary + Allergies) */}
         {currentTab === 'summary' && (
           <SummaryTab
             patient={patient}
@@ -296,23 +355,160 @@ export const PatientEhrPage: React.FC = () => {
             vitals={vitals}
             labs={labs}
             medications={medications}
+            allergies={allergies}
             onNavigateTab={handleTabChange}
           />
         )}
-        {currentTab === 'encounters' && <EncountersTab encounters={encounters} />}
-        {currentTab === 'diagnoses' && <DiagnosesTab diagnoses={diagnoses} />}
+
+        {/* Tab 2: Consolidated Chart (Encounters, Diagnoses, Procedures, Notes) */}
+        {currentTab === 'chart' && (
+          <div className="space-y-4">
+            {/* Sub-Section Navigation Pills */}
+            <div className="flex items-center gap-2 p-1.5 bg-slate-100 rounded-lg border border-slate-200 overflow-x-auto">
+              <button
+                onClick={() => setChartSubSection('encounters')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  chartSubSection === 'encounters'
+                    ? 'bg-white text-sky-800 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                <span>Encounters ({encounters.length})</span>
+              </button>
+
+              <button
+                onClick={() => setChartSubSection('diagnoses')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  chartSubSection === 'diagnoses'
+                    ? 'bg-white text-sky-800 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Diagnoses ({diagnoses.length})</span>
+              </button>
+
+              <button
+                onClick={() => setChartSubSection('procedures')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  chartSubSection === 'procedures'
+                    ? 'bg-white text-sky-800 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Stethoscope className="w-3.5 h-3.5" />
+                <span>Procedures ({procedures.length})</span>
+              </button>
+
+              <button
+                onClick={() => setChartSubSection('notes')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  chartSubSection === 'notes'
+                    ? 'bg-white text-sky-800 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Clinical Notes ({notes.length})</span>
+              </button>
+            </div>
+
+            {/* Sub-Section Views */}
+            {chartSubSection === 'encounters' && <EncountersTab encounters={encounters} />}
+            {chartSubSection === 'diagnoses' && <DiagnosesTab diagnoses={diagnoses} />}
+            {chartSubSection === 'procedures' && <ProceduresTab procedures={procedures} />}
+            {chartSubSection === 'notes' && <NotesTab notes={notes} />}
+          </div>
+        )}
+
+        {/* Tab 3: Consolidated Vitals & Labs (Vitals observations + Labs) */}
+        {currentTab === 'vitals-labs' && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 p-1.5 bg-slate-100 rounded-lg border border-slate-200">
+              <button
+                onClick={() => setVitalsLabsSubSection('vitals')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  vitalsLabsSubSection === 'vitals'
+                    ? 'bg-white text-sky-800 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Heart className="w-3.5 h-3.5" />
+                <span>Bedside Vitals & Observations ({vitals.length})</span>
+              </button>
+
+              <button
+                onClick={() => setVitalsLabsSubSection('labs')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  vitalsLabsSubSection === 'labs'
+                    ? 'bg-white text-sky-800 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <FlaskConical className="w-3.5 h-3.5" />
+                <span>Diagnostic Lab Panels ({labs.length})</span>
+              </button>
+            </div>
+
+            {vitalsLabsSubSection === 'vitals' && <VitalsTab vitals={vitals} />}
+            {vitalsLabsSubSection === 'labs' && <LabsTab labs={labs} />}
+          </div>
+        )}
+
+        {/* Tab 4: Medications */}
         {currentTab === 'medications' && <MedicationsTab medications={medications} />}
-        {currentTab === 'allergies' && <AllergiesTab allergies={allergies} />}
-        {currentTab === 'vitals' && <VitalsTab vitals={vitals} />}
-        {currentTab === 'labs' && <LabsTab labs={labs} />}
-        {currentTab === 'procedures' && <ProceduresTab procedures={procedures} />}
-        {currentTab === 'notes' && <NotesTab notes={notes} />}
-        {currentTab === 'risk' && <RiskAnalysisTab patient={patient} />}
-        {currentTab === 'post-discharge' && <PostDischargeTab patientId={patient.id} />}
-        {currentTab === 'discharge' && <DischargePlanTab patient={patient} />}
-        {currentTab === 'chat' && <ChatTab patient={patient} />}
+
+        {/* Tab 5: Consolidated Risk & Discharge (Risk Analysis, Discharge Plan, Post-Discharge Recovery) */}
+        {currentTab === 'risk-discharge' && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2 p-1.5 bg-slate-100 rounded-lg border border-slate-200 overflow-x-auto">
+              <button
+                onClick={() => setRiskDischargeSubSection('risk')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  riskDischargeSubSection === 'risk'
+                    ? 'bg-white text-sky-800 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <BrainCircuit className="w-3.5 h-3.5" />
+                <span>Readmission Risk & ML Explainability</span>
+              </button>
+
+              <button
+                onClick={() => setRiskDischargeSubSection('discharge')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  riskDischargeSubSection === 'discharge'
+                    ? 'bg-white text-sky-800 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                <span>Inpatient Discharge Plan & Bundle</span>
+              </button>
+
+              <button
+                onClick={() => setRiskDischargeSubSection('post-discharge')}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  riskDischargeSubSection === 'post-discharge'
+                    ? 'bg-white text-sky-800 shadow-xs border border-slate-200'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <HeartPulse className="w-3.5 h-3.5" />
+                <span>Post-Discharge Recovery (4-Week Care)</span>
+              </button>
+            </div>
+
+            {riskDischargeSubSection === 'risk' && <RiskAnalysisTab patient={patient} />}
+            {riskDischargeSubSection === 'discharge' && <DischargePlanTab patient={patient} />}
+            {riskDischargeSubSection === 'post-discharge' && <PostDischargeTab patientId={patient.id} />}
+          </div>
+        )}
+
+        {/* Tab 6: Copilot Clinical Decision Support Chat */}
+        {currentTab === 'copilot' && <ChatTab patient={patient} />}
       </div>
     </div>
   );
 };
-

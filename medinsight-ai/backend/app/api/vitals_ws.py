@@ -1,6 +1,6 @@
 import logging
 import json
-from typing import Dict, List, Set
+from typing import Dict, List, Set, Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 logger = logging.getLogger("medinsight.vitals_ws")
@@ -35,23 +35,62 @@ class VitalsConnectionManager:
         logger.info(f"WebSocket client disconnected from vitals feed: {key}")
 
     async def broadcast_observation(self, patient_id: int, encounter_id: int | str, observation: dict):
+        """Broadcasts a newly recorded vital sign observation to subscribed clients."""
         key = self._get_key(patient_id, encounter_id)
-        if key in self.active_connections:
+        # Also check fallback keys (e.g. without 'ENC-' prefix or default '1' / 'latest')
+        matching_keys = [k for k in self.active_connections if k.startswith(f"{patient_id}:")]
+        if not matching_keys and key in self.active_connections:
+            matching_keys = [key]
+
+        payload = json.dumps({
+            "type": "OBSERVATION_RECORDED",
+            "patient_id": patient_id,
+            "encounter_id": encounter_id,
+            "data": observation
+        })
+
+        for k in matching_keys:
             dead_connections = set()
-            payload = json.dumps({
-                "type": "OBSERVATION_RECORDED",
-                "patient_id": patient_id,
-                "encounter_id": encounter_id,
-                "data": observation
-            })
-            for connection in self.active_connections[key]:
+            for connection in list(self.active_connections[k]):
                 try:
                     await connection.send_text(payload)
                 except Exception as e:
-                    logger.warning(f"Failed to send to WebSocket connection: {e}")
+                    logger.warning(f"Failed to send observation to WebSocket connection: {e}")
                     dead_connections.add(connection)
             for dead in dead_connections:
-                self.disconnect(dead, patient_id, encounter_id)
+                self.active_connections[k].discard(dead)
+                if not self.active_connections[k]:
+                    del self.active_connections[k]
+
+    async def broadcast_risk_update(self, patient_id: int, encounter_id: int | str, risk_payload: Dict[str, Any]):
+        """
+        Broadcasts an updated real-time readmission risk score and top factors
+        triggered by new vital or lab observations.
+        """
+        matching_keys = [k for k in self.active_connections if k.startswith(f"{patient_id}:")]
+        key = self._get_key(patient_id, encounter_id)
+        if key not in matching_keys and key in self.active_connections:
+            matching_keys.append(key)
+
+        payload = json.dumps({
+            "type": "RISK_SCORE_UPDATED",
+            "patient_id": patient_id,
+            "encounter_id": encounter_id,
+            "data": risk_payload
+        })
+
+        for k in matching_keys:
+            dead_connections = set()
+            for connection in list(self.active_connections[k]):
+                try:
+                    await connection.send_text(payload)
+                except Exception as e:
+                    logger.warning(f"Failed to send risk update to WebSocket connection: {e}")
+                    dead_connections.add(connection)
+            for dead in dead_connections:
+                self.active_connections[k].discard(dead)
+                if not self.active_connections[k]:
+                    del self.active_connections[k]
 
 
 vitals_ws_manager = VitalsConnectionManager()

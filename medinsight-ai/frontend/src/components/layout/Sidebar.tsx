@@ -11,61 +11,38 @@ import {
   Server,
   Building2,
   LogOut,
-  Stethoscope,
   ShieldAlert,
   HeartPulse,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  BarChart3
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
+import { getVisibleNavSections } from '../../config/roleAccess';
+import { UserRole } from '../../types/clinical';
 
-interface NavSection {
-  title: string;
-  items: {
-    label: string;
-    path: string;
-    icon: any;
-    badge?: string;
-  }[];
-}
+const ICON_MAP: Record<string, any> = {
+  Activity,
+  Users,
+  UserPlus,
+  ShieldAlert,
+  BrainCircuit,
+  HeartPulse,
+  FileText,
+  BarChart3,
+  TrendingUp,
+  Share2,
+  Server
+};
 
 export const Sidebar: React.FC = () => {
   const { user, logout } = useAuth();
   const [collapsed, setCollapsed] = useState(false);
 
-  const navSections: NavSection[] = [
-    {
-      title: 'CLINICAL',
-      items: [
-        { label: 'Overview', path: '/', icon: Activity },
-        { label: 'Patient Census', path: '/patients', icon: Users },
-        { label: 'Admissions', path: '/patients/new', icon: UserPlus },
-        { label: 'Clinical Records', path: '/patients', icon: Stethoscope },
-      ]
-    },
-    {
-      title: 'CARE MANAGEMENT',
-      items: [
-        { label: 'Readmission Risk', path: '/risk', icon: BrainCircuit },
-        { label: 'Post-Discharge Care', path: '/post-discharge', icon: HeartPulse },
-        { label: 'Care Coordination', path: '/high-risk', icon: ShieldAlert },
-        { label: 'Discharge Planning', path: '/reports', icon: FileText },
-      ]
-    },
-    {
-      title: 'OPERATIONS',
-      items: [
-        { label: 'Analytics', path: '/analytics', icon: TrendingUp },
-        { label: 'Integrations', path: '/integrations', icon: Share2 },
-      ]
-    },
-    {
-      title: 'SYSTEM',
-      items: [
-        { label: 'Administration', path: '/system-health', icon: Server },
-      ]
-    }
-  ];
+  const currentRole = user?.role as UserRole | undefined;
+
+  // Filter sections and items strictly per user role
+  const visibleSections = getVisibleNavSections(currentRole);
 
   return (
     <aside
@@ -108,7 +85,7 @@ export const Sidebar: React.FC = () => {
 
       {/* Navigation Links */}
       <div className="flex-1 overflow-y-auto py-2.5 space-y-4">
-        {navSections.map((section, idx) => (
+        {visibleSections.map((section, idx) => (
           <div key={idx} className="px-2">
             {!collapsed && (
               <div className="px-2.5 pb-1.5 text-[9px] font-bold tracking-wider text-slate-400 uppercase">
@@ -116,31 +93,34 @@ export const Sidebar: React.FC = () => {
               </div>
             )}
             <div className="space-y-0.5">
-              {section.items.map((item) => (
-                <NavLink
-                  key={item.path + item.label}
-                  to={item.path}
-                  end={item.path === '/'}
-                  className={({ isActive }) =>
-                    `flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium transition-colors border-l-2 ${
-                      isActive
-                        ? 'border-sky-500 bg-slate-800/90 text-white font-semibold'
-                        : 'border-transparent text-slate-300 hover:bg-slate-800/40 hover:text-white'
-                    } ${collapsed ? 'justify-center px-0' : ''}`
-                  }
-                  title={collapsed ? item.label : undefined}
-                >
-                  <item.icon className="w-4 h-4 shrink-0 opacity-80" />
-                  {!collapsed && (
-                    <span className="flex-1 truncate text-left">{item.label}</span>
-                  )}
-                  {!collapsed && item.badge && (
-                    <span className="px-1.5 py-0.5 text-[9px] font-semibold rounded bg-sky-900/60 text-sky-300 border border-sky-700/50">
-                      {item.badge}
-                    </span>
-                  )}
-                </NavLink>
-              ))}
+              {section.items.map((item) => {
+                const IconComponent = ICON_MAP[item.iconName] || Activity;
+                return (
+                  <NavLink
+                    key={item.key}
+                    to={item.path}
+                    end={item.path === '/'}
+                    className={({ isActive }) =>
+                      `flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium transition-colors border-l-2 ${
+                        isActive
+                          ? 'border-sky-500 bg-slate-800/90 text-white font-semibold'
+                          : 'border-transparent text-slate-300 hover:bg-slate-800/40 hover:text-white'
+                      } ${collapsed ? 'justify-center px-0' : ''}`
+                    }
+                    title={collapsed ? item.label : undefined}
+                  >
+                    <IconComponent className="w-4 h-4 shrink-0 opacity-80" />
+                    {!collapsed && (
+                      <span className="flex-1 truncate text-left">{item.label}</span>
+                    )}
+                    {!collapsed && item.badge && (
+                      <span className="px-1.5 py-0.5 text-[9px] font-semibold rounded bg-sky-900/60 text-sky-300 border border-sky-700/50">
+                        {item.badge}
+                      </span>
+                    )}
+                  </NavLink>
+                );
+              })}
             </div>
           </div>
         ))}

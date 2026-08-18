@@ -4,7 +4,7 @@ services:
     container_name: medinsight_mongodb
     restart: always
     environment:
-      MONGO_INITDB_DATABASE: medinsight
+      MONGO_INITDB_DATABASE: ${MONGODB_DATABASE:-medinsight}
     ports:
       - "27017:27017"
     volumes:
@@ -25,29 +25,46 @@ services:
       mongodb:
         condition: service_healthy
     environment:
-      MONGODB_URI: mongodb://mongodb:27017
-      MONGODB_DATABASE: medinsight
-      JWT_SECRET_KEY: your-super-secret-jwt-key-change-in-production-min-32-chars
-      JWT_ALGORITHM: HS256
-      ACCESS_TOKEN_EXPIRE_MINUTES: 480
-      ML_MODEL_PATH: app/ml/artifacts/model.joblib
-      ML_MODEL_TYPE: ensemble
-      CORS_ORIGINS: http://localhost:5173,http://localhost:3000,http://frontend:5173
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongodb:27017}
+      MONGODB_DATABASE: ${MONGODB_DATABASE:-medinsight}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-480}
+      ML_MODEL_PATH: ${ML_MODEL_PATH:-app/ml/artifacts/model.joblib}
+      ML_MODEL_TYPE: ${ML_MODEL_TYPE:-ensemble}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://localhost:3000,http://frontend:5173}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     ports:
       - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/system/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000/api}
+        VITE_DEMO_MODE: ${VITE_DEMO_MODE:-false}
     container_name: medinsight_frontend
     restart: always
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     environment:
-      VITE_API_BASE_URL: http://localhost:8000/api
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000/api}
+      VITE_DEMO_MODE: ${VITE_DEMO_MODE:-false}
     ports:
       - "5173:5173"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5173/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
 
 volumes:
   mongodb_data:

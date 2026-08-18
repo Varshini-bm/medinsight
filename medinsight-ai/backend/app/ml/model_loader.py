@@ -27,6 +27,8 @@ class TrainedEnsembleModel:
     - LightGBM + XGBoost Probability Average
     - Isotonic Probability Calibration
     - Validation-Optimized Decision Threshold
+    - Dynamic Top Specialties Loaded from Metadata
+    - Validation-Derived 4-Tier Risk Stratification
     - Real SHAP Tree Explainability
     """
 
@@ -47,7 +49,14 @@ class TrainedEnsembleModel:
         self.metadata = metadata
         self.keep_mask = np.array(metadata.get("keep_mask", []))
         self.feature_names_ohe = np.array(metadata.get("feature_names_ohe", []))
-        self.decision_threshold = float(metadata.get("decision_threshold", 0.45))
+        self.top_specialties = list(metadata.get("top_specialties", []))
+        self.decision_threshold = float(metadata.get("decision_threshold", 0.13))
+        self.risk_thresholds = metadata.get("risk_thresholds", {
+            "low": 0.0,
+            "moderate": self.decision_threshold,
+            "high": 0.35,
+            "critical": 0.60
+        })
         self.model_name = metadata.get("model_name", "MedInsight-Ensemble-XGBoost-LightGBM")
         self.model_version = metadata.get("model_version", "prod-v2.1")
         self.explainer = None
@@ -58,6 +67,21 @@ class TrainedEnsembleModel:
                 self.explainer = shap.TreeExplainer(self.xgb_model)
         except Exception as e:
             logger.warning(f"Could not initialize SHAP TreeExplainer: {e}")
+
+    def get_risk_level(self, probability: float) -> str:
+        """Determines risk tier from validation-calibrated distribution thresholds."""
+        crit_cut = float(self.risk_thresholds.get("critical", 0.60))
+        high_cut = float(self.risk_thresholds.get("high", 0.35))
+        mod_cut = float(self.risk_thresholds.get("moderate", self.decision_threshold))
+
+        if probability >= crit_cut:
+            return "Critical"
+        elif probability >= high_cut:
+            return "High"
+        elif probability >= mod_cut:
+            return "Moderate"
+        else:
+            return "Low"
 
     def score_encounter(
         self,
@@ -81,8 +105,8 @@ class TrainedEnsembleModel:
         if readiness == 'Incomplete' and len(missing) > 2:
             raise ValueError(f"Incomplete clinical variables for prediction: {missing}")
 
-        # Build feature dictionary through single source of truth
-        feature_dict = build_model_feature_dict(encounter_data, patient_data)
+        # Build feature dictionary through single source of truth with loaded top_specialties
+        feature_dict = build_model_feature_dict(encounter_data, patient_data, top_specialties=self.top_specialties)
         df_row = pd.DataFrame([feature_dict])
 
         # Preprocessing transform (StandardScaler + OneHotEncoder)
@@ -110,16 +134,8 @@ class TrainedEnsembleModel:
 
         calibrated_prob = float(np.clip(0.5 * p_xgb_cal + 0.5 * p_lgb_cal, 0.01, 0.99))
 
-        # Risk stratification based on validation-optimized threshold
-        if calibrated_prob >= 0.70:
-            risk_level = "Critical"
-        elif calibrated_prob >= self.decision_threshold:
-            risk_level = "High"
-        elif calibrated_prob >= 0.25:
-            risk_level = "Moderate"
-        else:
-            risk_level = "Low"
-
+        # Risk stratification based on validation-derived thresholds
+        risk_level = self.get_risk_level(calibrated_prob)
         predicted_class = "Readmission (<30 Days)" if calibrated_prob >= self.decision_threshold else "No Readmission (>=30 / None)"
 
         return {
@@ -144,7 +160,7 @@ class TrainedEnsembleModel:
         Computes real SHAP feature contributions for the prediction.
         Returns ordered list of factors influencing the prediction.
         """
-        feature_dict = build_model_feature_dict(encounter_data, patient_data)
+        feature_dict = build_model_feature_dict(encounter_data, patient_data, top_specialties=self.top_specialties)
         df_row = pd.DataFrame([feature_dict])
         X_row = self.preprocessor.transform(df_row[NUMERIC_FEATURES + CATEGORICAL_FEATURES])
 
@@ -255,6 +271,12 @@ def load_model() -> TrainedEnsembleModel:
 
 def get_model() -> TrainedEnsembleModel:
     return load_model()
+
+
+def reset_model_cache():
+    """Resets the cached model singleton (used for tests/reloading)."""
+    global _global_model
+    _global_model = None
 
 
 class ModelLoaderWrapper:

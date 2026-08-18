@@ -3,7 +3,7 @@ import { User, AuthState } from '../types/clinical';
 import { authService } from '../services/authService';
 
 interface AuthContextType extends AuthState {
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string) => Promise<User>;
   logout: () => void;
 }
 
@@ -25,18 +25,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           console.warn('Session verification failed, using stored local session');
         }
       } else {
-        // Provide default logged-in session for clinical demo experience
-        const defaultUser: User = {
-          id: 1,
-          email: 'sarah.mitchell@medinsight.hospital',
-          username: 'dr.sarah',
-          full_name: 'Dr. Sarah Mitchell',
-          role: 'physician',
-          department: 'Internal Medicine',
-          is_active: true,
-          created_at: new Date().toISOString()
-        };
-        setUser(defaultUser);
+        setUser(null);
+        setToken(null);
       }
       setIsLoading(false);
     };
@@ -44,12 +34,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     initAuth();
   }, []);
 
-  const login = async (username: string, password: string) => {
+  const login = async (username: string, password: string): Promise<User> => {
     setIsLoading(true);
     try {
       const res = await authService.login(username, password);
       setUser(res.user);
       setToken(res.access_token);
+      return res.user;
     } finally {
       setIsLoading(false);
     }

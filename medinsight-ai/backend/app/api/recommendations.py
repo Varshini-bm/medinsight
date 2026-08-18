@@ -1,3 +1,4 @@
+# pyrefly: ignore [missing-import]
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List, Optional, Dict, Any
 import datetime
@@ -11,6 +12,7 @@ router = APIRouter(tags=["Personalized Prevention & Discharge Planning"])
 
 
 @router.patch("/recommendations/{rec_id}/toggle", response_model=ApiResponse[RecommendationSchema])
+@router.post("/recommendations/{rec_id}/toggle", response_model=ApiResponse[RecommendationSchema])
 def toggle_recommendation(
     rec_id: int,
     db=Depends(get_mongodb),

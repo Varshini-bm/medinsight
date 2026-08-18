@@ -370,19 +370,19 @@ class MongoDBManager:
         mongo_uri = settings.mongo_connection_uri
         db_name = settings.mongo_db_name
 
-        if mongo_uri and MongoClient and "mongodb+srv" not in mongo_uri and "27017" in mongo_uri:
+        if mongo_uri and MongoClient:
             try:
                 self.client = MongoClient(
                     mongo_uri,
-                    serverSelectionTimeoutMS=2000,
-                    connectTimeoutMS=2000,
-                    socketTimeoutMS=2000,
+                    serverSelectionTimeoutMS=3000,
+                    connectTimeoutMS=3000,
+                    socketTimeoutMS=3000,
                     maxPoolSize=50,
                     minPoolSize=5
                 )
                 self.client.admin.command('ping')
                 self.db = self.client[db_name]
-                self.is_atlas = True
+                self.is_atlas = "mongodb+srv" in mongo_uri
                 logger.info(f"Connected to MongoDB ({db_name}) via persistent connection pool.")
                 self.ensure_indexes()
                 return

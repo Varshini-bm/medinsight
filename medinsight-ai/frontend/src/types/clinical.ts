@@ -1,9 +1,11 @@
+export type UserRole = 'physician' | 'nurse' | 'care_coordinator' | 'dietician' | 'rehab_specialist' | 'administrator';
+
 export interface User {
   id: number;
   email: string;
   username: string;
   full_name: string;
-  role: 'physician' | 'nurse' | 'care_coordinator' | 'administrator';
+  role: UserRole;
   department: string;
   is_active: boolean;
   created_at: string;

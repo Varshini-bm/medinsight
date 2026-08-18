@@ -3,78 +3,21 @@ from typing import Dict, Any, Tuple, List, Optional
 import pandas as pd
 import numpy as np
 
+from app.ml.feature_engineering import (
+    NUMERIC_FEATURES,
+    CATEGORICAL_FEATURES,
+    ALL_MODEL_INPUT_COLUMNS,
+    MED_COLS,
+    DEATH_HOSPICE_DISCHARGE_CODES,
+    DATA_LEAKAGE_FORBIDDEN,
+    A1C_MAP,
+    INSULIN_MAP,
+    GLU_MAP,
+    map_icd9_to_category,
+    group_medical_specialty
+)
+
 logger = logging.getLogger(__name__)
-
-# Single Source of Truth for Feature Definitions matching the trained LightGBM + XGBoost pipeline
-
-MED_COLS = [
-    'metformin', 'repaglinide', 'nateglinide', 'chlorpropamide', 'glimepiride',
-    'acetohexamide', 'glipizide', 'glyburide', 'tolbutamide', 'pioglitazone',
-    'rosiglitazone', 'acarbose', 'miglitol', 'troglitazone', 'tolazamide',
-    'examide', 'citoglipton', 'glyburide-metformin', 'glipizide-metformin',
-    'glimepiride-pioglitazone', 'metformin-rosiglitazone', 'metformin-pioglitazone'
-]
-
-NUMERIC_FEATURES = [
-    'time_in_hospital', 'num_lab_procedures', 'num_procedures', 'num_medications',
-    'number_outpatient', 'number_emergency', 'number_inpatient', 'number_diagnoses',
-    'A1Cresult_ord', 'insulin_ord', 'max_glu_serum_ord'
-]
-
-CATEGORICAL_FEATURES = [
-    'race', 'gender', 'age', 'admission_type_id', 'discharge_disposition_id',
-    'admission_source_id', 'diag_1_category', 'medical_specialty_grp',
-    'change', 'diabetesMed'
-]
-
-ALL_MODEL_INPUT_COLUMNS = NUMERIC_FEATURES + CATEGORICAL_FEATURES
-
-TOP_SPECIALTIES = [
-    'InternalMedicine', 'Emergency/Trauma', 'Family/GeneralPractice',
-    'Cardiology', 'Surgery-General', 'Nephrology', 'Orthopedics',
-    'Orthopedics-Reconstructive', 'Radiologist', 'Pulmonology'
-]
-
-A1C_MAP = {'None': 0, 'Norm': 1, '>7': 2, '>8': 3, 'none': 0, 'normal': 1, 'high': 2}
-INSULIN_MAP = {'No': 0, 'Down': 1, 'Steady': 2, 'Up': 3, 'no': 0, 'down': 1, 'steady': 2, 'up': 3}
-GLU_MAP = {'None': 0, 'Norm': 1, '>200': 2, '>300': 3, 'none': 0, 'normal': 1, 'high': 2}
-
-DEATH_HOSPICE_DISCHARGE_CODES = [11, 13, 14, 19, 20, 21]
-
-DATA_LEAKAGE_FORBIDDEN = {
-    'readmitted', 'readmitted_flag', 'readmitted_30d', 'target', 'readmitted_outcome'
-}
-
-
-def map_icd9_to_category(code: Any) -> str:
-    """Standard clinical ICD-9 category mapping from companion literature (Strack et al., 2014)."""
-    if pd.isna(code) or code is None or str(code).strip() in ('', '?', 'None'):
-        return 'Other'
-    code_str = str(code).strip()
-    if code_str.startswith('250'):
-        return 'Diabetes'
-    if code_str.startswith('V') or code_str.startswith('E'):
-        return 'Other'
-    try:
-        num = float(code_str)
-        if 390 <= num <= 459 or num == 785:
-            return 'Circulatory'
-        elif 460 <= num <= 519 or num == 786:
-            return 'Respiratory'
-        elif 520 <= num <= 579 or num == 787:
-            return 'Digestive'
-        elif 580 <= num <= 629 or num == 788:
-            return 'Genitourinary'
-        elif 800 <= num <= 999:
-            return 'Injury'
-        elif 710 <= num <= 739:
-            return 'Musculoskeletal'
-        elif 140 <= num <= 239:
-            return 'Neoplasms'
-        else:
-            return 'Other'
-    except ValueError:
-        return 'Other'
 
 
 def check_model_readiness(encounter_data: Dict[str, Any], patient_data: Optional[Dict[str, Any]] = None) -> Tuple[str, List[str]]:
@@ -93,11 +36,13 @@ def check_model_readiness(encounter_data: Dict[str, Any], patient_data: Optional
 
 def build_model_feature_dict(
     encounter_data: Dict[str, Any],
-    patient_data: Optional[Dict[str, Any]] = None
+    patient_data: Optional[Dict[str, Any]] = None,
+    top_specialties: Optional[List[str]] = None
 ) -> Dict[str, Any]:
     """
     Single source of truth transformation: Database Encounter + Patient -> Model Feature Row.
     Guarantees strict zero-data-leakage protection.
+    Uses dynamic top_specialties loaded from metadata.json (no hardcoding).
     """
     combined = {**(patient_data or {}), **encounter_data}
 
@@ -111,22 +56,19 @@ def build_model_feature_dict(
     raw_diag = combined.get('diag_1') or combined.get('primary_diagnosis') or '250.00'
     diag_1_category = map_icd9_to_category(raw_diag)
 
-    # 2. Medical Specialty Grouping
-    raw_specialty = str(combined.get('medical_specialty') or 'Other/Missing').strip()
-    if raw_specialty in TOP_SPECIALTIES:
-        medical_specialty_grp = raw_specialty
-    else:
-        medical_specialty_grp = 'Other/Missing'
+    # 2. Medical Specialty Grouping (dynamically grouped using top_specialties from metadata)
+    raw_specialty = combined.get('medical_specialty')
+    medical_specialty_grp = group_medical_specialty(raw_specialty, top_specialties)
 
     # 3. Ordinal Glycemic / Insulin Mapping
     a1c_val = str(combined.get('A1Cresult') or combined.get('a1c_result') or 'None').strip()
-    a1c_ord = A1C_MAP.get(a1c_val, 0)
+    a1c_ord = A1C_MAP.get(a1c_val, A1C_MAP.get(a1c_val.lower(), 0))
 
     ins_val = str(combined.get('insulin') or 'No').strip()
-    insulin_ord = INSULIN_MAP.get(ins_val, 0)
+    insulin_ord = INSULIN_MAP.get(ins_val, INSULIN_MAP.get(ins_val.lower(), 0))
 
     glu_val = str(combined.get('max_glu_serum') or 'None').strip()
-    glu_ord = GLU_MAP.get(glu_val, 0)
+    glu_ord = GLU_MAP.get(glu_val, GLU_MAP.get(glu_val.lower(), 0))
 
     # 4. Numerics
     time_in_hospital = float(combined.get('time_in_hospital') or combined.get('length_of_stay') or 3)
